@@ -15,8 +15,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# The GUI and rendering stack is introduced in Release 0.3. Keeping it optional
-# lets the data layer be installed and tested in headless environments.
+# Rendering (Release 0.2) and the Qt GUI (Release 0.3) share this optional
+# group. Keeping it optional lets the data layer, CLI, and architecture tests
+# be installed and run in headless environments without VTK/PySide6.
 gui = [
     "PySide6>=6.6",
     "pyvista>=0.43",
@@ -43,6 +44,7 @@ gui-dev = [
 
 [project.scripts]
 neuroview = "neuroview.main:main"
+neuroview-demo = "neuroview.render_demo:main"
 
 [tool.setuptools.dynamic]
 version = { attr = "neuroview.__version__" }

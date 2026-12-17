@@ -1,8 +1,10 @@
-# NeuroView CLI (Release 0.1)
+# NeuroView CLI (Release 0.1; unchanged in 0.2)
 
-Release 0.1 is headless. The `neuroview` command loads datasets through the same
-readers, domain entities, session manager, and spatial validator that the
-desktop application will use.
+The `neuroview` command is headless and remains free of rendering/GUI imports
+in Release 0.2 (the optional `.[gui]` stack is only needed for
+`neuroview-demo`; see [rendering.md](rendering.md)). It loads datasets through
+the same readers, domain entities, session manager, and spatial validator that
+the desktop application will use.
 
 ## Commands
 
@@ -80,6 +82,9 @@ Set `NEUROVIEW_DATA_DIR` to relocate that directory.
 - Only 3D `.nii` / `.nii.gz` volumes are supported; 4D images are rejected
   with an explanation.
 - Only TrackVis `.trk` tractography is supported.
-- No rendering, no GUI, no resampling or reorientation.
+- No GUI, no resampling or reorientation. Release 0.2 adds a separate
+  `neuroview-demo` rendering viewer and off-screen PNG output; see
+  [rendering.md](rendering.md). The `neuroview` CLI itself stays headless and
+  does not require the optional rendering dependencies.
 - Uncompressed `.nii` may be memory-mapped by NiBabel; `.nii.gz` is fully
   decompressed in memory.

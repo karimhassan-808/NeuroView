@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-17
-- Implementation milestone: 0.2 (scene components), 0.3 (Qt embedding), 0.4 (slice viewers)
+- Implementation milestone: 0.2 (scene components, implemented), 0.3 (Qt embedding), 0.4 (slice viewers)
 
 ## Context
 
@@ -61,6 +61,55 @@ API**, and **PyVistaQt's `QtInteractor`** for embedding the 3D view in Qt.
 | Matplotlib / 2D plotting | Not suitable for interactive 3D volume rendering or large streamline sets. |
 | Custom OpenGL (moderngl/PyOpenGL) | Too much low-level rendering and shader work for a small team; high maintenance and correctness risk. |
 
+### Release 0.2 implementation notes
+
+The 0.2 engine implements the volume and tractogram components in
+`src/neuroview/infrastructure/rendering/` and keeps them independent of any
+Qt widget:
+
+- **Volume rendering:** `VolumeRenderer` converts a domain `Volume` to one
+  `pv.ImageData` and attaches it to one PyVista volume actor with
+  `mapper="smart"`. The scalar color map is a `pv.LookupTable`; opacity is a
+  `vtkPiecewiseFunction` generated from a preset (`linear`/`sigmoid`) or
+  normalized control points and multiplied by the global opacity.
+  `interpolation` maps to `actor.prop.interpolation_type`
+  (`linear`/`nearest`) via VTK property state rather than a `Plotter.add_volume`
+  keyword. Property updates mutate the existing mapper/lookup table/opacity
+  function/property; the actor is never recreated.
+- **Affine geometry:** origin, spacing, and direction cosines are derived from
+  the domain affine and passed to `pv.ImageData`. Orthogonal, oblique
+  (rotated), permuted, and reflected affines map voxel centers exactly to
+  `volume.voxel_to_world` and reproduce the domain world bounds. VTK image
+  direction cosines cannot represent a sheared affine, so sheared volumes are
+  rejected with `RenderingError` rather than approximated.
+- **Tractogram rendering:** `convert_tractogram` packs all displayed
+  streamlines into one `vtkPolyData` using a compact point array plus
+  `vtkCellArray.SetData(offsets, connectivity)` and one `pv.Actor` with a
+  `DataSetMapper`. Streamlines are treated as world-space RAS+ coordinates
+  and copied without applying the tractogram reference. Subsampling uses
+  domain `Streamlines.subsample`; streamlines with fewer than two points or
+  non-finite points are skipped and reported in `GeometryReport`/warnings.
+  Empty tractograms still receive an empty polydata and a removable actor.
+- **Buffer lifetime:** NumPy buffers are handed to VTK with
+  `numpy_to_vtk(..., deep=False)` behind an explicit lifetime guard retained
+  by the conversion result and attached to the PyVista dataset. Cleanup
+  removes the actor and releases mapper input references.
+- **Scene and demo:** `SceneManager` maps dataset IDs to renderers (actor
+  names `volume:<id>` and `tracts:<id>`), supports injected or owned plotters,
+  narrow updates, camera presets/state, explicit `render()`, `clear()`, and
+  idempotent `cleanup()`. PyVista's first-render request is performed by
+  `render()` so off-screen scenes actually render without calling `show()`.
+  `neuroview-demo` is a small standalone viewer (no Qt) using the existing
+  readers and alignment validator; overlays are displayed only for safe
+  verdicts. It is not the final GUI.
+- **Testing:** rendering tests live in `tests/rendering/`; conversion and
+  property tests need PyVista/VTK but no graphics context, while
+  graphics-context tests are marked `rendering` and run off-screen.
+  Architecture/subprocess tests assert that only `infrastructure.rendering`
+  imports the graphics stack and that the headless CLI works when
+  PyVista/VTK/PySide6 imports are blocked. The initial benchmark harness is
+  `benchmarks/benchmark_rendering.py`.
+
 ## Consequences
 
 Positive:
@@ -80,10 +129,19 @@ Negative:
   installed, larger packaged application).
 - VTK's OpenGL context and render window are not thread-safe; all rendering
   must occur on the GUI thread (see ADR 006).
-- VTK/PyVista/PySide6 wheel compatibility must be verified per Python version
-  and platform before Release 0.2; this is an explicit gate.
+- VTK/PyVista/PySide6 wheel compatibility had to be verified per Python
+  version and platform; Release 0.2 was verified on Python 3.10 / Windows
+  with PyVista 0.49.3, VTK 9.7.2, and PyVistaQt 0.14.2. PySide6 embedding
+  remains to be verified in Release 0.3.
 - Offscreen rendering in headless CI requires a virtual display (Linux) or
-  software rendering configuration; display-dependent tests will be marked.
+  software rendering configuration; display-dependent tests are marked
+  `rendering`, and the CI rendering job uses Xvfb on Linux.
+- The `smart` volume mapper falls back to software/CPU path depending on the
+  graphics environment; initial off-screen benchmarks on Windows were
+  dominated by render time (about 1 s per 1024x768 frame for a synthetic
+  128x128x64 volume) while conversion and narrow property updates were fast.
+  Release 0.5 performance work will measure on real datasets and target GPU
+  hardware before optimizing.
 
 ## Trade-offs
 

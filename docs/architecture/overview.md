@@ -1,8 +1,9 @@
 # NeuroView Architecture Overview
 
-This document describes the architecture that is in place after Release 0.1
-and the binding decisions for the visualization and desktop layers delivered
-in later releases.
+This document describes the architecture that is in place after Release 0.2
+(Release 0.1 core infrastructure plus the independent 3D rendering engine) and
+the binding decisions for the desktop layer delivered in later releases. See
+[rendering.md](../user_guide/rendering.md) for the rendering pipeline details.
 
 ## 1. Goals and constraints
 
@@ -29,9 +30,9 @@ four constraints:
 | Shared | `neuroview.shared` | Exceptions, configuration constants, logging setup | Standard library only |
 | Domain | `neuroview.domain` | Entities (`Volume`, `Tractogram`, `Streamlines`), `SpatialReference`, affine math, reader ports | `shared`, NumPy |
 | Application | `neuroview.application` | Use cases, `SessionManager`, spatial compatibility service, session events | Domain, shared |
-| Infrastructure | `neuroview.infrastructure` | NiBabel NIfTI/TRK readers, reader registry; later renderers and storage | Domain, application, shared, third-party libraries |
+| Infrastructure | `neuroview.infrastructure` | NiBabel NIfTI/TRK readers, reader registry; Release 0.2 VTK/PyVista rendering engine | Domain, application, shared, third-party libraries |
 | Presentation | `neuroview.presentation` | PySide6 windows, views, controllers, widgets, styles; later | Application, domain, shared |
-| Composition root | `neuroview.main` | Constructs concrete readers, use cases, and (later) the GUI | All layers |
+| Composition roots | `neuroview.main`, `neuroview.render_demo` | Headless CLI wiring; Release 0.2 demo with lazy rendering imports | All layers |
 
 The dependency rule points inward:
 
@@ -64,15 +65,16 @@ Infrastructure implements ports declared by the domain (`VolumeReader`,
 The domain never imports NiBabel, NumPy's file APIs, Qt, or VTK. This is
 enforced automatically by `tests/unit/test_architecture.py`.
 
-## 3. Current module map (Release 0.1)
+## 3. Current module map (Release 0.2)
 
 ```text
 src/neuroview/
-├── main.py                      CLI entry point and composition root
+├── main.py                      CLI entry point and headless composition root
+├── render_demo.py               Release 0.2 rendering demo (lazy rendering imports)
 ├── __main__.py                  python -m neuroview
 ├── shared/
 │   ├── config.py                constants, platform paths, tolerances
-│   ├── exceptions.py            NeuroViewError hierarchy
+│   ├── exceptions.py            NeuroViewError hierarchy (incl. RenderingError)
 │   └── logging.py               rotating file + console logging
 ├── domain/
 │   ├── entities/
@@ -97,16 +99,22 @@ src/neuroview/
 │       ├── close_dataset.py
 │       └── validate_alignment.py
 └── infrastructure/
-    └── readers/
-        ├── file_validation.py   existence, suffix, and readability checks
-        ├── nifti_reader.py      NiBabel NIfTI-1/NIfTI-2 reader
-        ├── trk_reader.py        NiBabel TrackVis reader
-        └── registry.py          extension-based dispatch
+    ├── readers/
+    │   ├── file_validation.py   existence, suffix, and readability checks
+    │   ├── nifti_reader.py      NiBabel NIfTI-1/NIfTI-2 reader
+    │   ├── trk_reader.py        NiBabel TrackVis reader
+    │   └── registry.py          extension-based dispatch
+    └── rendering/               Release 0.2: only package importing PyVista/VTK
+        ├── properties.py        frozen VolumeProperties/TractogramProperties
+        ├── conversion.py        Volume/Tractogram -> VTK datasets + reports
+        ├── volume_renderer.py   one volume actor, in-place property updates
+        ├── tract_renderer.py    one streamline actor, subsampling, updates
+        ├── camera.py            CameraState, capture/apply, view presets
+        └── scene_manager.py     dataset IDs -> renderers, render, cleanup
 ```
 
-Directories for the rendering, storage, and presentation layers are created
-when those milestones begin; empty placeholder packages are intentionally
-avoided.
+Empty placeholder packages are intentionally avoided; the desktop presentation
+package arrives in Release 0.3.
 
 ## 4. Main interfaces
 
@@ -201,31 +209,57 @@ In 0.1 listeners are plain callables. In 0.3 a Qt adapter will marshal events
 onto the GUI thread and drive the dataset panel and scene manager. The session
 does not know about widgets.
 
-## 6. Rendering strategy (Releases 0.2–0.4)
+## 6. Rendering architecture (Release 0.2 implemented; 0.3–0.4 planned)
 
 Binding details are in [ADR 001](../decisions/001-rendering-engine.md).
 
 - **Substrate:** VTK. PyVista is the high-level scene API; PyVistaQt
-  `QtInteractor` embeds the 3D view in Qt.
-- **Independent components:**
-  - `VolumeRenderer` — true GPU/ray-cast volume rendering with opacity and
-    transfer functions, not a stack of slices.
-  - `SliceRenderer` — orthogonal image planes with window/level mapping and
-    crosshairs. Slice cameras are orthographic and locked to anatomical axes.
-  - `TractRenderer` — one `vtkPolyData`/`vtkActor` per tractogram, with line
-    width, color mode, visibility, and efficient point/line arrays.
-  - `SceneManager` — owns the renderers, maps dataset IDs to scene objects,
-    applies property updates to the affected actor only, and manages camera
-    presets/reset. It does not implement file I/O or coordinate math.
-- **Shared context:** 3D camera and crosshair world position are maintained by
-  a small view-state object; slice viewers synchronize through the crosshair's
-  voxel/world position rather than sharing cameras.
+  `QtInteractor` embeds the 3D view in Qt (Release 0.3). Rendering lives only
+  in `neuroview.infrastructure.rendering`; the optional `.[gui]` dependency
+  group carries PyVista, VTK, PyVistaQt, and PySide6.
+- **Implemented renderers (`infrastructure/rendering/`):**
+  - `VolumeRenderer` — true 3D scalar volume rendering via one PyVista/VTK
+    volume actor (`mapper="smart"`). Origin, spacing, and direction cosines
+    come from the domain affine; orthogonal/oblique/flipped affines are
+    preserved exactly. Sheared affines are rejected with `RenderingError`.
+    Color map, scalar range, global opacity, opacity transfer function,
+    interpolation (`linear`/`nearest`), shading, and visibility are updated on
+    the existing actor/mapper/property objects.
+  - `TractRenderer` — one `pv.PolyData` and one actor per tractogram. All
+    displayed streamlines are packed into a compact point array plus line
+    cells; coordinates are RAS+ world millimetres copied unchanged from the
+    domain `Tractogram` (no reference transform applied). Deterministic
+    subsampling uses `Streamlines.subsample`; short/non-finite streamlines are
+    skipped and reported. Empty tractograms still get a removable actor.
+  - `SceneManager` — maps stable dataset IDs to renderers, applies narrow
+    visibility/property updates without rebuilding actors or the scene,
+    handles camera reset/presets/serializable state, triggers explicit
+    renders, removes datasets, and releases resources. It accepts an injected
+    plotter for PyVistaQt embedding; `cleanup()` closes only owned plotters.
+  - **Planned:** `SliceRenderer` — orthogonal image planes with window/level
+    mapping and crosshairs, locked to anatomical axes, coordinated through a
+    shared crosshair world/voxel position. Slice viewers and the Qt GUI are
+    Release 0.3–0.4 work.
+- **Conversion and lifetime:** `conversion.py` converts domain `Volume` and
+  `Tractogram` objects to VTK/PyVista datasets. NumPy buffers are shared with
+  VTK using `numpy_to_vtk(..., deep=False)` behind explicit lifetime guards
+  retained by the renderer/conversion result and released on cleanup. Finite
+  scalar data keeps its native dtype; non-finite voxels and undrawable
+  streamlines are sanitized/skipped for display with warnings and never
+  mutate the domain data.
+- **Camera and render:** `camera.py` defines `CameraState` plus anatomical
+  (`xy`/axial, `xz`/coronal, `yz`/sagittal) and isometric presets. Mutations
+  do not auto-render; `SceneManager.render()` renders explicitly and handles
+  PyVista's first-render setup for off-screen scenes. Camera controls and
+  presets are exposed in the demo; later GUI controllers reuse the same
+  `SceneManager` operations.
 
-Before Release 0.2 the dependency compatibility check is explicit: Python
-3.10, NumPy, VTK wheels, PyVista, PyVistaQt, and PySide6 must resolve together
-on Windows and Linux. If VTK/PyVistaQt cannot support the target Python
-version, the fallback is direct VTK with an equivalent `QVTKRenderWindowInteractor`
-adapter; the renderer boundaries do not change.
+Before Release 0.2 the dependency compatibility check was explicit and has
+now been verified on the development environment with Python 3.10, NumPy
+1.26.4, PyVista 0.49.3, VTK 9.7.2, and PyVistaQt 0.14.2; PySide6 embedding
+remains to be exercised in 0.3. If PyVistaQt cannot support a target
+PySide6/Python combination, the fallback is direct VTK with an equivalent
+`QVTKRenderWindowInteractor` adapter; the renderer boundaries do not change.
 
 ## 7. Threading strategy (Release 0.5, foundation in 0.1)
 
@@ -272,6 +306,16 @@ Rules:
    Original affines, qform/sform codes, and matrices are preserved in metadata.
 6. Internal representations are RAS+; format-specific conventions are handled
    in readers.
+7. The rendering engine preserves the affine by mapping origin, spacing, and
+   orthonormal direction cosines into VTK image geometry; it never applies an
+   arbitrary transform to make geometry fit. Sheared affines cannot be
+   represented exactly by VTK image direction cosines and are rejected with a
+   `RenderingError` instructing the user to resample/reorient externally.
+8. TRK streamlines are already world-space RAS+ millimetres; `TractRenderer`
+   displays those coordinates unchanged regardless of the tractogram's
+   reference metadata. The demo/future GUI gate overlays on
+   `SpatialCompatibilityService` (`is_overlay_safe`) rather than applying a
+   corrective transform.
 
 ## 9. Error handling and logging
 
@@ -292,11 +336,14 @@ Rules:
 | --- | --- | --- |
 | Unit | `tests/unit` | Affine math, references, entities, session, use cases, compatibility, architecture rule |
 | Integration | `tests/integration` | Synthetic NIfTI/TRK files through NiBabel, reader registry, full load pipeline, CLI |
-| Rendering | `tests/rendering` (0.2) | Volume/tract/slice actor creation and scene updates; display-dependent tests marked |
+| Rendering | `tests/rendering` | Headless volume/streamline conversion, geometry, and property tests; off-screen renderer/scene/demo/resource-cleanup tests marked `rendering` |
 | End-to-end | `tests/e2e` (0.3+) | GUI launch, load, overlay, slice navigation, removal |
 
 All fixtures are generated synthetically in `tmp_path`; no external datasets
-are required and no neuroimaging files are committed.
+are required and no neuroimaging files are committed. When optional rendering
+dependencies are not installed, `tests/rendering/` is ignored automatically so
+the headless suite remains runnable with `.[dev]`; architecture and subprocess
+tests verify the CLI stays independent of the graphics stack.
 
 ## 11. Extending the data layer
 
@@ -315,12 +362,22 @@ entities (`LabelVolume`, `Surface`) and new renderer components rather than
 overloading `Volume` or `Tractogram`. The session's `DatasetKind` enum and
 snapshot events are the extension points.
 
-## 12. Release 0.1 scope and known limitations
+## 12. Release 0.2 scope and known limitations
 
-Implemented: 3D `.nii`/`.nii.gz` and `.trk` loading, metadata extraction,
-RAS+ spatial reference, flat streamline storage, session management, alignment
-validation, CLI inspection, tests, logging, and documentation.
+Implemented in 0.1: 3D `.nii`/`.nii.gz` and `.trk` loading, metadata
+extraction, RAS+ spatial reference, flat streamline storage, session
+management, alignment validation, CLI inspection, tests, logging, and
+documentation.
 
-Not yet implemented (by roadmap): 3D/volume/slice rendering, Qt application,
-background loading, GUI, packaging, DICOM/NRRD/TCK/segmentation/surfaces, 4D
-time-series handling, resampling/reorientation, and dataset conversion.
+Implemented in 0.2: domain-to-VTK volume/tractogram conversion with geometry
+and lifetime guards, `VolumeRenderer`, `TractRenderer`, `SceneManager`,
+camera reset/presets/state, `neuroview-demo` interactive and off-screen
+viewer, rendering test suite and import-boundary tests, and initial synthetic
+benchmarks. See [rendering.md](../user_guide/rendering.md) for usage,
+coordinate handling, benchmark observations, and detailed limitations.
+
+Not yet implemented (by roadmap): Qt desktop GUI and slice viewers (0.3–0.4),
+background loading and progress/cancellation (0.5), packaging, DICOM/NRRD/TCK
+segmentation masks/surfaces, 4D time-series handling, resampling/
+reorientation, and dataset conversion. Sheared volume affines are explicitly
+unsupported for rendering in 0.2.

@@ -8,7 +8,7 @@ Each ADR records a decision that constrains later releases. Statuses:
 
 | ADR | Title | Status | Implementation milestone |
 | --- | --- | --- | --- |
-| [001](001-rendering-engine.md) | Rendering Engine Selection | Accepted | 0.2 – 0.4 |
+| [001](001-rendering-engine.md) | Rendering Engine Selection | Accepted | 0.2 (implemented) – 0.4 |
 | [002](002-desktop-gui-framework.md) | Desktop GUI Framework | Accepted | 0.3 |
 | [003](003-application-architecture.md) | Application Architecture | Accepted | 0.1 (ongoing) |
 | [004](004-coordinate-system-policy.md) | Coordinate System Policy | Accepted | 0.1 |

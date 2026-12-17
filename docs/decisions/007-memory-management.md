@@ -49,19 +49,37 @@ usable with realistic datasets?
 - Future readers (NRRD, DICOM, TCK) must follow the same "one canonical
   in-memory representation" rule.
 
-### 3. Rendering memory (Releases 0.2+)
+### 3. Rendering memory (implemented in Release 0.2)
 
 - Each tractogram uses one `vtkPolyData` and one actor, not one actor per
   streamline.
-- VTK arrays may share memory with NumPy buffers only when lifetime and dtype
-  are explicitly controlled (e.g., `vtkDataArray.SetVoidArray` /
-  `numpy_to_vtk` with `deep=False` behind a lifetime guard). Otherwise a
-  single explicit copy for upload is accepted and documented.
-- Volume rendering uses GPU volume memory; textures/arrays are released when a
-  dataset is removed.
-- Derived representations (smoothed polylines, decimated meshes, color LUTs)
-  are cached only when reuse is measured. Caches are bounded (LRU) and
-  invalidated/released when the dataset is removed.
+- `convert_volume` flattens scalars in VTK's x-fastest order only when needed
+  and keeps the native numeric dtype for finite data. NumPy buffers are
+  handed to VTK with `numpy_to_vtk(..., deep=False)`; the conversion result
+  retains the buffer and attaches references to the PyVista dataset
+  (`_neuroview_buffer_refs`), so VTK never reads freed memory.
+- Non-finite floating values are sanitized into a private buffer for display
+  (the domain array is unchanged); all-nonfinite volumes use a compact
+  zero-valued `float32` buffer. Constant/non-finite sanitization warnings do
+  not retain references to large arrays.
+- `convert_tractogram` creates one packed point buffer plus offset and
+  connectivity arrays shared with VTK (`deep=False`) and retained by the
+  `TractogramConversion` result. Deterministic subsampling selects/copies only
+  the displayed streamlines; skipped short/non-finite streamlines are counted,
+  not retained.
+- `VolumeRenderer.cleanup()` / `TractRenderer.cleanup()` remove the actor and
+  release the conversion result (and therefore the retained NumPy buffers);
+  the volume mapper input is cleared with `RemoveAllInputs()` and the tract
+  mapper input with `dataset = None`. Tests use `weakref` + `gc.collect()` to
+  confirm converted datasets are collectable after cleanup/removal.
+- Volume rendering additionally consumes VTK/GPU volume memory. That native
+  memory is not observable through `tracemalloc`; `psutil` RSS deltas see
+  process-level allocations but not GPU-only memory. Initial probes live in
+  `benchmarks/benchmark_rendering.py`.
+- No derived-representation caches (LUTs are small and rebuilt per property
+  update; polylines are not duplicated) are retained across datasets in 0.2.
+  The earlier rule stands: caches are added only when measurements justify
+  them, bounded (LRU), and invalidated on dataset removal.
 
 ### 4. Subsampling and filtering
 
@@ -79,9 +97,13 @@ usable with realistic datasets?
   scene manager removes actors/mappers/arrays and calls VTK cleanup for the
   removed objects. No global registry retains datasets.
 - Logging and error messages never retain large arrays.
-- Tests use `tracemalloc` and `psutil` for baseline measurements (actual
-  benchmarks land with Release 0.5): peak memory per load, retained memory
-  after removal, and memory per streamline.
+- Tests use `weakref`, `tracemalloc`, and `psutil` for baseline measurements
+  (the initial harness is `benchmarks/benchmark_rendering.py`; fuller
+  profiling on real datasets lands with Release 0.5): conversion peak memory,
+  scene setup RSS delta, and retained-memory release after removal. Synthetic
+  0.2 baseline probes showed volume/tractogram conversion adding roughly the
+  size of the renderer buffers and the converted datasets being released
+  after cleanup; native VTK/GPU memory remains outside `tracemalloc`.
 
 ### 6. Profiling before optimizing
 
