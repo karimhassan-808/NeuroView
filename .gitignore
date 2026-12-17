@@ -1,0 +1,66 @@
+# Byte-compiled / caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Packaging and builds
+build/
+dist/
+*.egg-info/
+*.egg
+.eggs/
+wheels/
+*.whl
+
+# Test / tool caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+benchmark-results/
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Operating system files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local configuration and logs
+.env
+.env.*
+*.log
+logs/
+
+# Neuroimaging data must never be committed.
+# Test fixtures are generated synthetically at test time.
+*.nii
+*.nii.gz
+*.hdr
+*.img
+*.trk
+*.tck
+*.nrrd
+*.dcm
+*.dicom
+*.mgz
+
+# Generated documentation and profiles
+docs/_build/
+*.prof
+profiles/

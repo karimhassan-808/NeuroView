@@ -1,0 +1,98 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "neuroview"
+description = "A desktop workstation for inspecting NIfTI volumes and tractography."
+readme = "README.md"
+requires-python = ">=3.10"
+dynamic = ["version"]
+dependencies = [
+    "numpy>=1.24",
+    "scipy>=1.10",
+    "nibabel>=5.1",
+]
+
+[project.optional-dependencies]
+# The GUI and rendering stack is introduced in Release 0.3. Keeping it optional
+# lets the data layer be installed and tested in headless environments.
+gui = [
+    "PySide6>=6.6",
+    "pyvista>=0.43",
+    "pyvistaqt>=0.11",
+    "vtk>=9.2",
+]
+tractography = [
+    "dipy>=1.7",
+]
+dev = [
+    "pytest>=8.0",
+    "pytest-benchmark>=4.0",
+    "ruff>=0.9",
+    "mypy>=1.10",
+    "psutil>=5.9",
+]
+gui-dev = [
+    "pytest-qt>=4.4",
+    "PySide6>=6.6",
+    "pyvista>=0.43",
+    "pyvistaqt>=0.11",
+    "vtk>=9.2",
+]
+
+[project.scripts]
+neuroview = "neuroview.main:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "neuroview.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+neuroview = ["py.typed"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "C4", "RUF"]
+ignore = [
+    "E501", # the formatter owns line length
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = ["B011"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+[tool.mypy]
+python_version = "3.10"
+files = ["src"]
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+check_untyped_defs = true
+no_implicit_optional = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+warn_return_any = true
+ignore_missing_imports = true
+show_error_codes = true
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+addopts = "-ra"
+markers = [
+    "gui: requires a Qt application instance",
+    "rendering: requires a working OpenGL/VTK rendering context",
+    "slow: takes more than a few seconds",
+]
+filterwarnings = [
+    "error::RuntimeWarning:neuroview.*",
+]
